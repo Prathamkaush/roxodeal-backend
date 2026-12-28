@@ -247,9 +247,8 @@ export class AuthService {
           `Your Roxodeal email verification code is ${code}. It expires in 10 minutes.`,
         );
       } catch (error) {
-        await this.db.emailVerificationChallenge.update({
+        await this.db.emailVerificationChallenge.delete({
           where: { id: challenge.id },
-          data: { consumedAt: new Date() },
         });
         throw error;
       }
@@ -331,9 +330,8 @@ export class AuthService {
         `Your Roxodeal verification code is ${code}. It expires in 5 minutes.`,
       );
     } catch (e) {
-      await this.db.otpChallenge.update({
+      await this.db.otpChallenge.delete({
         where: { id: challenge.id },
-        data: { consumedAt: new Date() },
       });
       throw e;
     }

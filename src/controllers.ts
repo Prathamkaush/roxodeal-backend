@@ -93,6 +93,7 @@ export class MarketplaceController {
     return this.db.product.findMany({
       where: {
         active: true,
+        deletedAt: null,
         seller: { user: { active: true } },
         ...(categoryId ? { categoryId } : {}),
         ...(q ? { name: { contains: q, mode: "insensitive" as const } } : {}),

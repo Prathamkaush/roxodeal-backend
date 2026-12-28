@@ -32,6 +32,7 @@ const actions = [
   "PROFILE",
   "PRODUCT_CREATE",
   "PRODUCT_UPDATE",
+  "PRODUCT_DELETE",
   "LEAD_CREATE",
   "LEAD_REVIEW",
   "BUYER_LEAD_STATUS",
@@ -129,11 +130,11 @@ export class WorkspaceService {
             : supplier
               ? {
                   OR: [
-                    { seller: { userId: session!.id } },
-                    { active: true, seller: { user: { active: true } } },
+                    { deletedAt: null, seller: { userId: session!.id } },
+                    { active: true, deletedAt: null, seller: { user: { active: true } } },
                   ],
                 }
-              : { active: true, seller: { user: { active: true } } },
+              : { active: true, deletedAt: null, seller: { user: { active: true } } },
           include: { category: true },
         }),
         this.db.plan.findMany({
@@ -161,6 +162,7 @@ export class WorkspaceService {
       id: s.id,
       userId: admin ? s.userId : undefined,
       company: s.company,
+      profileImage: s.profileImage,
       name: s.user.name,
       city: s.city,
       category: s.categories[0]?.category.name || "",
@@ -357,7 +359,7 @@ export class WorkspaceService {
         sellerId: p.sellerId,
         image: p.images[0] || "/roxodeal-mark.svg",
         images: p.images,
-        status: p.active ? "Active" : "Inactive",
+        status: p.deletedAt ? "Deleted" : p.active ? "Active" : "Inactive",
         description: p.description,
         specifications: p.specifications,
         subcategory: p.subcategory,
@@ -617,6 +619,7 @@ export class WorkspaceService {
             gst: d.gst ?? seller.gst ?? undefined,
             pan: d.pan ?? seller.pan ?? undefined,
             years: d.years ?? seller.years,
+            profileImage: d.profileImage === null ? null : d.profileImage ?? seller.profileImage,
             categoryIds:
               (category
                 ? [category.id]
@@ -655,6 +658,17 @@ export class WorkspaceService {
         }
         break;
       }
+      case "PRODUCT_DELETE": {
+        this.require(s, "SELLER");
+        if (!id) throw new BadRequestException("Choose a product");
+        const seller = await own();
+        const deleted = await this.db.product.updateMany({
+          where: { id, sellerId: seller.id, deletedAt: null },
+          data: { active: false, deletedAt: new Date() },
+        });
+        if (!deleted.count) throw new NotFoundException("Product not found");
+        break;
+      }
       case "PRODUCT_CREATE":
       case "PRODUCT_UPDATE": {
         this.require(s, "SELLER", "ADMIN");
@@ -689,6 +703,7 @@ export class WorkspaceService {
         } else {
           const p = await this.db.product.findUnique({ where: { id } });
           if (!p) throw new NotFoundException();
+          if (p.deletedAt) throw new BadRequestException("Deleted products cannot be edited or activated");
           if (s.role === "SELLER" && p.sellerId !== (await own()).id)
             throw new ForbiddenException();
           result = await this.db.$transaction(async (tx) => {
@@ -715,10 +730,12 @@ export class WorkspaceService {
               })) >= limit
             )
               throw new BadRequestException("Listing limit reached");
-            return tx.product.update({
-              where: { id },
+            const changed = await tx.product.updateMany({
+              where: { id, deletedAt: null },
               data: { ...data, active: d.status === "Active" },
             });
+            if (!changed.count) throw new BadRequestException("Product is deleted or unavailable");
+            return { id };
           });
         }
         break;

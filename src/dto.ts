@@ -63,9 +63,19 @@ export class LeadReviewDto {
 export class KycReviewDto {
   @IsEnum(KycStatus) status!: KycStatus;
   @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
-  @IsOptional() @IsString() @MaxLength(2000) note?: string;
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  note?: string;
 }
 export class SellerProfileDto {
+  @IsOptional()
+  @IsUrl({
+    require_tld: false,
+    protocols: ["http", "https"],
+    require_protocol: true,
+  })
+  profileImage?: string | null;
   @IsString() @MinLength(2) company!: string;
   @IsString() city!: string;
   @IsString() state!: string;

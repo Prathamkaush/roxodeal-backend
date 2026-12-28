@@ -1,7 +1,37 @@
-import { Injectable, ServiceUnavailableException } from "@nestjs/common";
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { createTransport } from "nodemailer";
+// Retry only temporary transport/provider errors, keeping the same message/code.
+export async function retryDelivery<T>(
+  send: () => Promise<T>,
+  wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<T> {
+  const retryDeadline = Date.now() + 6000;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await send();
+    } catch (error) {
+      const failure = error as { code?: string; responseCode?: number };
+      const temporary =
+        ["ETIMEDOUT", "ECONNECTION", "ECONNRESET", "EAI_AGAIN"].includes(
+          failure.code || "",
+        ) ||
+        (failure.responseCode != null &&
+          failure.responseCode >= 400 &&
+          failure.responseCode < 500);
+      const delay = 500 * (attempt + 1);
+      if (!temporary || attempt >= 2 || Date.now() + delay >= retryDeadline)
+        throw error;
+      await wait(delay);
+    }
+  }
+}
 @Injectable()
 export class Delivery {
+  private readonly logger = new Logger(Delivery.name);
   ensureSms() {
     if (!process.env.SMS_PROVIDER_URL || !process.env.SMS_PROVIDER_TOKEN)
       throw new ServiceUnavailableException(
@@ -30,18 +60,27 @@ export class Delivery {
         "Email delivery is not configured. Contact support.",
       );
     try {
-      await createTransport({
+      const transport = createTransport({
         host: process.env.SMTP_HOST,
         port: Number(process.env.SMTP_PORT || 587),
         secure: process.env.SMTP_PORT === "465",
-        connectionTimeout: 10000,
-        greetingTimeout: 10000,
-        socketTimeout: 20000,
+        connectionTimeout: 3000,
+        greetingTimeout: 3000,
+        socketTimeout: 6000,
         auth: process.env.SMTP_USER
           ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD }
           : undefined,
-      }).sendMail({ from: process.env.SMTP_FROM, to, subject, text });
-    } catch {
+      });
+      const result = await retryDelivery(() =>
+        transport.sendMail({ from: process.env.SMTP_FROM, to, subject, text }),
+      );
+      if (!result.accepted?.length || result.rejected?.length)
+        throw new Error("Recipient was not accepted by the mail server");
+    } catch (error) {
+      const failure = error as { code?: string; responseCode?: number };
+      this.logger.error(
+        `Email delivery failed (code=${failure.code || "REJECTED"}, response=${failure.responseCode || "unknown"})`,
+      );
       throw new ServiceUnavailableException(
         "Email delivery failed. Please try again later.",
       );
